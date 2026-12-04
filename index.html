@@ -6,7 +6,7 @@
 <title>可視化 · Audio Visualizer</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=JetBrains+Mono:wght@400;700&family=M+PLUS+Rounded+1c&display=swap" rel="stylesheet">
 <style>
   :root { --ink:#dcdcdc; --dim:#777; --line:#333; --accent:#c9577a; }
   * { box-sizing:border-box; }
@@ -15,6 +15,7 @@
          font-family:DotGothic16,"MS Gothic",Consolas,monospace; color:var(--ink); }
   canvas { display:block; }
   body.drag canvas { outline:2px dashed var(--accent); outline-offset:-10px; }
+  body.idle, body.idle canvas { cursor:none; }
 
   button,input,select { font:inherit; color:inherit; }
   button,select { background:#161616; border:1px solid var(--line); padding:5px 10px; cursor:pointer; }
@@ -75,6 +76,7 @@
   <span class="sep"></span>
   <input id="title" type="text" placeholder="Title" aria-label="Title">
   <input id="credit" type="text" placeholder="Credit / album" aria-label="Credit">
+  <input id="artist" type="text" placeholder="Artist" aria-label="Artist">
   <input id="bpm" type="number" min="40" max="240" placeholder="BPM auto" aria-label="BPM (blank = auto)">
   <span class="sep"></span>
   <select id="size" aria-label="Canvas size">
@@ -109,7 +111,8 @@ const f2m = f => 69 + 12 * Math.log2(f / 440);
 const m2f = m => 440 * Math.pow(2, (m - 69) / 12);
 
 const FJ = 'DotGothic16,"MS Gothic","Osaka-Mono",monospace';
-const FM = 'Consolas,"SF Mono",Menlo,ui-monospace,monospace';
+const FM = '"JetBrains Mono","Cascadia Mono",Consolas,"SF Mono",Menlo,ui-monospace,monospace';
+const FBG = '"M PLUS Rounded 1c","Zen Maru Gothic","Yu Gothic UI","Meiryo","Hiragino Sans","Noto Sans JP",sans-serif';
 
 // Japanese (iroha) note names: C=ハ D=ニ E=ホ F=ヘ G=ト A=イ B=ロ
 const NOTE_JP = ['ハ','ハ#','ニ','ニ#','ホ','ヘ','ヘ#','ト','ト#','イ','イ#','ロ'];
@@ -130,15 +133,16 @@ function fmtClock(t, cs) {
 }
 
 const TRACK_NAMES = ['ピアノ','スラップベース1','スラップベース2','エレピ','ストリングス','シンセパッド','ブラス','ファンクギター',
-                     'オルガン','*ドラム','オルゴール','テナーサックス','ビブラフォン','フルート','シンセリード','パーカッション'];
+                     'オルガン','*ドラム','オルゴール','テナーサックス','ビブラフォン','フルート','シンセリード','TR-808'];
 const STATIC_TEXT = TRACK_NAMES.join('') + NOTE_JP.join('') + KEY_MAJ.join('') + KEY_MIN.join('') +
-  'MIDI再生中一時停止入力時間小節拍テンポトラック形式種類テキスト曲の設定リセットマスター音量パート全部レベルパン表現リバーブコーラスディレイ移調長短可視化音楽±';
+  'MIDI再生中一時停止入力時間小節拍テンポトラック形式種類長短調可視化音';
 
+// glyph: translucent, so overlapping strokes of the giant background kana come out a shade lighter
 const THEMES = {
-  noir:   { bg:'#131313', ink:'#dcdcdc', dim:'#6d6d6d', accent:'#a8344d', circ:'#2b2b2b', circW:1,   node:7,  grid:20,
-            glyph:'#181818', fill:'rgba(255,255,255,.085)', axis:'#5a5a5a', ghost:'#9a9a9a', box:'rgba(19,19,19,.84)', hi:'#7f9bd8', off:'#333' },
-  maroon: { bg:'#110406', ink:'#f4f1f1', dim:'#7b6f72', accent:'#c9577a', circ:'#3b3537', circW:2.6, node:17, grid:34,
-            glyph:null,      fill:'rgba(255,236,241,.105)', axis:'#8c8286', ghost:'#9a9093', box:'rgba(24,7,10,.88)',  hi:'#7f9bd8', off:'#3a3033' },
+  noir:   { bg:'#101010', ink:'#dcdcdc', dim:'#6d6d6d', accent:'#a8344d', glyph:'rgba(255,255,255,.026)',
+            fill:'rgba(255,255,255,.08)',   axis:'#5a5a5a', ghost:'#9a9a9a', box:'rgba(16,16,16,.84)', hi:'#7f9bd8', off:'#333' },
+  maroon: { bg:'#110406', ink:'#f4f1f1', dim:'#7b6f72', accent:'#c9577a', glyph:null,
+            fill:'rgba(255,236,241,.105)', axis:'#8c8286', ghost:'#9a9093', box:'rgba(24,7,10,.88)',  hi:'#7f9bd8', off:'#3a3033' },
 };
 
 /* ---------- state ---------- */
@@ -146,11 +150,11 @@ const cv = $('cv'), g = cv.getContext('2d');
 const bg = document.createElement('canvas');
 const audio = $('au');
 const S = {
-  src: null, kind: '---', title: '', titleLocked: false, credit: '',
+  src: null, title: '', titleLocked: false, credit: '', artist: '',
   time: 0, dur: NaN, playing: false, t0: 0,
   bpm: 0, phase: 0, bpmAuto: 0, phaseAuto: 0, bpmManual: 0,
   key: '', keyT: 0, chromaT: 0,
-  level: 0, pan: 0, peak: 0, ref: -75, live: false, vol: 1,
+  peak: 0, ref: -75, refDet: -75, live: false, vol: 1,
   wave: null, cover: null, loadToken: 0, url: null, stream: null, node: null,
   sizeMode: 'auto', themeMode: 'auto',
 };
@@ -158,9 +162,10 @@ let L = null, TH = THEMES.noir;
 
 /* ---------- audio graph ---------- */
 const FFT = 8192;
-let ac = null, tap, monitor, an, anT, anL, anR, recDest, mediaNode;
-let fd, td, tdL, tdR, binHz = 1, tiltBin, pcBin;
-const TILT = 3;                       // dB/octave tilt so highs are readable
+let ac = null, tap, monitor, an, anT, recDest, mediaNode;
+let fd, td, binHz = 1, tiltBin, pcBin;
+const TILT = 1;                       // dB/octave lift on the drawn curve; kept small so it slopes down to the right like the reference
+const TILT_DET = 3;                   // steeper lift used only for track / note detection, so the high bands still register
 function ensureAudio() {
   if (!ac) {
     ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -168,17 +173,14 @@ function ensureAudio() {
     monitor = ac.createGain(); monitor.gain.value = S.vol; monitor.connect(ac.destination);
     an = ac.createAnalyser(); an.fftSize = FFT; an.smoothingTimeConstant = 0.55; an.minDecibels = -120;
     anT = ac.createAnalyser(); anT.fftSize = 2048;
-    const up = ac.createGain(); up.channelCount = 2; up.channelCountMode = 'explicit'; up.channelInterpretation = 'speakers';
-    const split = ac.createChannelSplitter(2);
-    anL = ac.createAnalyser(); anR = ac.createAnalyser(); anL.fftSize = anR.fftSize = 1024;
-    tap.connect(an); tap.connect(anT); tap.connect(up); up.connect(split); split.connect(anL, 0); split.connect(anR, 1);
+    tap.connect(an); tap.connect(anT);
     recDest = ac.createMediaStreamDestination(); tap.connect(recDest);
     mediaNode = ac.createMediaElementSource(audio); mediaNode.connect(tap);
-    fd = new Float32Array(FFT / 2); td = new Float32Array(2048); tdL = new Float32Array(1024); tdR = new Float32Array(1024);
+    fd = new Float32Array(FFT / 2); td = new Float32Array(2048);
     binHz = ac.sampleRate / FFT;
     tiltBin = new Float32Array(FFT / 2); pcBin = new Int8Array(FFT / 2);
     for (let i = 1; i < FFT / 2; i++) {
-      tiltBin[i] = TILT * Math.log2(i * binHz / 1000);
+      tiltBin[i] = TILT_DET * Math.log2(i * binHz / 1000);
       pcBin[i] = ((Math.round(f2m(i * binHz)) % 12) + 12) % 12;
     }
   }
@@ -194,11 +196,13 @@ function setMonitor(on) {
 /* ---------- analysis buffers ---------- */
 const K = 76, F0 = 35, F1 = 16000;
 const STEP = Math.pow(F1 / F0, 1 / (K - 1));
-const curveF = new Float32Array(K); for (let k = 0; k < K; k++) curveF[k] = F0 * Math.pow(STEP, k);
+const curveF = new Float32Array(K), curveOct = new Float32Array(K);
+for (let k = 0; k < K; k++) { curveF[k] = F0 * Math.pow(STEP, k); curveOct[k] = Math.log2(curveF[k] / 1000); }
 const curveDb = new Float32Array(K), vs = new Float32Array(K), prevVs = new Float32Array(K);
-const hist = []; let histT = 0;
+// Trailing lines: frozen snapshots of the curve, refreshed every HOLD seconds (hist[0] is the newest)
+const HOLD = 0.22, HIST = 4, hist = []; let histT = 0;
 const tracks = TRACK_NAMES.map((name, i) => ({ name, mc: 30 + i * 4.9, act: 0, on: false, lastOn: -9, midi: 0, pend: 0, pendT: 0, na: 0, onsetT: -9 }));
-const slots = [0, 1, 2].map(() => ({ a: 0, strong: false, f: 100, fT: 100, v: 0, vT: 0, name: '', hz: '', txtT: 0 }));
+const slots = [0, 1, 2].map(() => ({ a: 0, strong: false, f: 100, fT: 100, fx: 100, name: '', hz: '', txtT: 0 }));
 const chroma = new Float32Array(12), tmpC = new Float32Array(12);
 const liveEnv = []; let liveBin = 0, liveCur = 0, liveEstT = 0;
 const levelHist = new Float32Array(160); let levelHistT = 0;
@@ -234,19 +238,23 @@ function update(dt, now) {
   for (let i = 0; i < fd.length; i++) if (!(fd[i] > -160)) fd[i] = -160;
 
   // log-spaced display curve
-  let maxD = -200;
+  let maxD = -200, maxDet = -200;
   for (let k = 0; k < K; k++) {
     const f = curveF[k], b0 = f / Math.sqrt(STEP) / binHz, b1 = f * Math.sqrt(STEP) / binHz;
     let d;
     if (b1 - b0 < 1.5) { const b = f / binHz, i = Math.floor(b), fr = b - i; d = fd[i] * (1 - fr) + fd[i + 1] * fr; }
     else { d = -200; const e = Math.min(fd.length - 1, Math.floor(b1)); for (let i = Math.ceil(b0); i <= e; i++) if (fd[i] > d) d = fd[i]; }
-    d += TILT * Math.log2(f / 1000);
+    const det = d + TILT_DET * curveOct[k]; if (det > maxDet) maxDet = det;
+    d += TILT * curveOct[k];
     curveDb[k] = d; if (d > maxD) maxD = d;
   }
-  S.live = maxD > -92;
-  // slow auto-gain so quiet and loud sources both fill the plot
-  if (maxD > S.ref) S.ref += (maxD - S.ref) * (1 - Math.exp(-dt / 0.05)); else S.ref -= 3 * dt;
+  S.live = maxDet > -92;
+  // slow auto-gain so quiet and loud sources both fill the plot (one reference level for drawing, one for detection)
+  const kRef = 1 - Math.exp(-dt / 0.05);
+  if (maxD > S.ref) S.ref += (maxD - S.ref) * kRef; else S.ref -= 3 * dt;
   S.ref = Math.max(S.ref, -72);
+  if (maxDet > S.refDet) S.refDet += (maxDet - S.refDet) * kRef; else S.refDet -= 3 * dt;
+  S.refDet = Math.max(S.refDet, -72);
   const bottom = S.ref - 50, span = 58;
   const kUp = 1 - Math.exp(-dt / 0.016), kDown = 1 - Math.exp(-dt / 0.05);
   let flux = 0;
@@ -257,21 +265,18 @@ function update(dt, now) {
     if (vs[k] < 0.002) vs[k] = 0;
     flux += Math.max(0, vs[k] - prevVs[k]);
   }
-  // ghost-trail snapshots
+  // trailing-line snapshots: sample and hold, so the lines freeze and then jump
   histT += dt;
-  if (histT > 0.055) { histT = 0; hist.unshift(Float32Array.from(vs)); if (hist.length > 7) hist.pop(); }
+  if (histT >= HOLD) {
+    histT = histT > 2 * HOLD ? 0 : histT - HOLD;
+    const a = hist.length >= HIST ? hist.pop() : new Float32Array(K);
+    a.set(vs); hist.unshift(a);
+  }
 
-  // level / pan
+  // peak level (feeds the live-input strip in portrait)
   anT.getFloatTimeDomainData(td);
-  let ss = 0, pk = 0; for (let i = 0; i < td.length; i++) { const v = td[i]; ss += v * v; const a = v < 0 ? -v : v; if (a > pk) pk = a; }
-  const db = 20 * Math.log10(Math.sqrt(ss / td.length) + 1e-9);
-  const ease = 1 - Math.exp(-dt / 0.08);
-  S.level += (clamp((db + 50) / 44, 0, 1) * 127 - S.level) * ease;
+  let pk = 0; for (let i = 0; i < td.length; i++) { const a = td[i] < 0 ? -td[i] : td[i]; if (a > pk) pk = a; }
   S.peak = Math.max(pk, S.peak * Math.exp(-dt / 0.5));
-  anL.getFloatTimeDomainData(tdL); anR.getFloatTimeDomainData(tdR);
-  let sl = 0, sr = 0; for (let i = 0; i < tdL.length; i++) { sl += tdL[i] * tdL[i]; sr += tdR[i] * tdR[i]; }
-  sl = Math.sqrt(sl); sr = Math.sqrt(sr);
-  S.pan += ((sl + sr > 1e-4 ? (sr - sl) / (sr + sl) * 63 : 0) - S.pan) * (1 - Math.exp(-dt / 0.25));
   levelHistT += dt;
   if (levelHistT > 0.1 && S.playing) { levelHistT = 0; levelHist.copyWithin(0, 1); levelHist[levelHist.length - 1] = clamp(S.peak, 0, 1); }
 
@@ -286,7 +291,7 @@ function updateTracks(dt, now) {
   for (const t of tracks) {
     const p = bandPeak(m2f(t.mc - 3.2), m2f(t.mc + 3.2)), i = p.i;
     const tonal = fd[i] - Math.max(fd[i - 3], fd[i + 3]) > 3;
-    const crit = S.live && tonal && p.db > S.ref - 30;
+    const crit = S.live && tonal && p.db > S.refDet - 30;
     t.act += ((crit ? 1 : 0) - t.act) * kAct;
     const was = t.on;
     if (!t.on && t.act > 0.62) { t.on = true; t.onsetT = now; } else if (t.on && t.act < 0.3) t.on = false;
@@ -322,17 +327,17 @@ function updatePeaks(dt, now) {
     s.strong = false; if (s.a < 0.02) continue;
     let best = null, bd = 0.5;
     for (const p of pick) { if (used.has(p)) continue; const d = Math.abs(Math.log2(p.f / s.fT)); if (d < bd) { bd = d; best = p; } }
-    if (best) { used.add(best); s.strong = true; s.fT = best.f; s.vT = best.v; s.fx = best.fx; }
+    if (best) { used.add(best); s.strong = true; s.fT = best.f; s.fx = best.fx; }
   }
   for (const p of pick) {
     if (used.has(p)) continue;
     const s = slots.find(s => s.a < 0.02 && !s.strong); if (!s) break;
-    s.strong = true; s.f = s.fT = p.f; s.v = s.vT = p.v; s.fx = p.fx; s.txtT = 0;
+    s.strong = true; s.f = s.fT = p.f; s.fx = p.fx; s.txtT = 0;
   }
   const r = 1 - Math.exp(-dt / 0.045);
   for (const s of slots) {
     if (s.strong) {
-      s.f *= Math.pow(s.fT / s.f, r); s.v += (s.vT - s.v) * r; s.a = Math.min(1, s.a + dt * 10);
+      s.f *= Math.pow(s.fT / s.f, r); s.a = Math.min(1, s.a + dt * 10);
       if (now - s.txtT > 0.09) { s.txtT = now; s.name = noteName(f2m(s.fx)); s.hz = fmtHz(s.fx); }
     } else s.a = Math.max(0, s.a - dt * 1.7);
   }
@@ -423,9 +428,9 @@ function updateLiveTempo(flux, now) {
   }
 }
 function beatInfo() {
-  if (!S.bpm) return { bar: 1, beat: 1, tick: 0, idx: -1 };
-  const b = Math.max(0, (S.time - S.phase) * S.bpm / 60), bi = Math.floor(b);
-  return { bar: Math.floor(bi / 4) + 1, beat: bi % 4 + 1, tick: Math.floor((b - bi) * 48), idx: S.playing ? bi % 4 : -1 };
+  if (!S.bpm) return { bar: 1, beat: 1, idx: -1 };
+  const bi = Math.floor(Math.max(0, (S.time - S.phase) * S.bpm / 60));
+  return { bar: Math.floor(bi / 4) + 1, beat: bi % 4 + 1, idx: S.playing ? bi % 4 : -1 };
 }
 
 /* ---------- layout & background ---------- */
@@ -433,37 +438,35 @@ function computeLayout(W, H) {
   const portrait = H / W > 1.25;
   if (portrait) {
     const s = Math.min(W / 1080, H / 1900), Wd = W / s, Hd = H / s, ox = (Wd - 1080) / 2;
-    return { portrait, s, Wd, Hd, font: 22, lh: 32,
+    return { portrait, s, Wd, Hd, font: 20, lh: 32, sep: '   ',
       head: { x: ox + 36, y: 64 },
-      tr: { x: ox + 47, y: 197, rh: 36.5, mx: ox + 285, nx: ox + 354, nk: 7.07, n0: 29 },
-      info: { x: ox + 36, y: 809 }, tab: { x: ox + 680, xr: ox + 1020, y: 809 },
+      tr: { x: ox + 47, y: 197, rh: 36.5, mx: ox + 285, nx: ox + 354, nk: 7.07, n0: 29, nmin: ox + 347 },
       viz: { x: Wd / 2, y: Hd - 926 },
       plot: { x0: ox + 73, x1: ox + 1020, base: Hd - 332, h: 430 },
-      axisY: Hd - 300, axisFont: 17, lw: 3.4,
-      lab: { w: 142, h: 67, nf: 34, ff: 14, stem: 76 },
+      axisY: Hd - 300, axisFont: 19, lw: 3.4,
+      lab: { w: 142, h: 67, nf: 34, ff: 15, stem: 76, mark: 4 },
       strip: { x0: ox + 73, x1: ox + 1017, y: Hd - 180, h: 30 },
       meta: { x: ox + 73, xr: ox + 1020, y: Hd - 130, th: 73 } };
   }
-  const s = Math.min(W / 1120, H / 720), Wd = W / s, Hd = H / s, ph = Hd * 0.32;
-  return { portrait, s, Wd, Hd, font: 15.5, lh: 18,
-    head: { x: 20, y: 22 },
-    tr: { x: 28, y: 92, rh: 18.5, mx: 188, nx: 262, nk: 7.4, n0: 36 },
-    info: { x: Wd - 345, y: 92 }, tab: { x: Wd - 345, xr: Wd - 158, y: 226 },
-    viz: { x: Wd / 2, y: Hd - 58 - ph - 34 },
-    plot: { x0: 64, x1: Wd - 64, base: Hd - 58, h: ph },
-    axisY: Hd - 37, axisFont: 11.5, lw: 2.2,
-    lab: { w: 96, h: 46, nf: 24, ff: 10, stem: 50 } };
+  const s = Math.min(W / 1120, H / 720), Wd = W / s, Hd = H / s, ph = Hd * 0.32, base = Hd - 65;
+  return { portrait, s, Wd, Hd, font: 13.5, lh: 20.2, sep: '     ',
+    head: { x: 20, y: 21 },
+    tr: { x: 26.5, y: 92, rh: 18.5, mx: 186, nx: 262, nk: 7.4, n0: 36, nmin: 238 },
+    viz: { x: Wd / 2, y: base - ph - 34 },
+    plot: { x0: 64, x1: Wd - 64, base, h: ph },
+    axisY: Hd - 45, axisFont: 12, lw: 2.2,
+    lab: { w: 96, h: 46, nf: 21, ff: 10.5, stem: 52, mark: 2.4 } };
 }
 function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function renderBg() {
   const W = cv.width, H = cv.height, b = bg.getContext('2d');
   bg.width = W; bg.height = H;
   b.fillStyle = TH.bg; b.fillRect(0, 0, W, H);
-  if (TH.glyph) {                       // giant ghosted kana behind everything
+  if (TH.glyph) {                       // giant rounded kana behind everything, big enough to bleed off the frame
     b.fillStyle = TH.glyph; b.textAlign = 'center'; b.textBaseline = 'middle';
-    const big = Math.min(H * 0.95, W * 0.42);
-    b.font = `900 ${big}px "Yu Gothic UI","Meiryo","Hiragino Sans","Noto Sans JP",sans-serif`;
-    ['お', 'ん', 'が', 'く'].forEach((c, i) => b.fillText(c, W * (0.11 + 0.26 * i), H * (0.5 + (i % 2 ? 0.07 : -0.05))));
+    const big = Math.min(H * 1.15, W * 0.65);
+    b.font = `400 ${big}px ${FBG}`;
+    ['お', 'ん', 'が', 'く'].forEach((c, i) => b.fillText(c, W * (0.08 + 0.3 * i), H * (0.5 + (i % 2 ? 0.1 : -0.06))));
   }
 }
 function resize() {
@@ -504,19 +507,19 @@ function draw(now) {
 }
 
 function drawHeader() {
-  const h = L.head, fs = L.font, lh = L.lh, bi = beatInfo();
+  const h = L.head, fs = L.font, lh = L.lh, sp = L.sep, bi = beatInfo();
   const status = !S.src ? '停止中' : (S.src === 'mic' || S.src === 'tab') ? '入力中' : S.playing ? '再生中' : '一時停止';
   const name = (S.title || 'UNTITLED').toUpperCase() + '.MID';
   const time = '時間 ' + fmtClock(S.time, true) + ' / ' + fmtClock(S.dur, false);
-  const bar = '小節 ' + pad(bi.bar, 3) + ':' + pad(bi.beat, 2) + '.' + pad(bi.tick, 3);
+  const bar = '小節 ' + pad(bi.bar, 3) + ':' + pad(bi.beat, 2) + '.000';   // the reference counts whole beats only
   const tempo = 'テンポ ' + (S.bpm ? Math.round(S.bpm) : '---');
-  T('MIDI再生   ' + status + ': ' + name, h.x, h.y, TH.ink, fs);
+  T('MIDI再生' + sp + status + ': ' + name, h.x, h.y, TH.ink, fs);
   if (L.portrait) {
-    T(time + '   種類: ' + S.kind, h.x, h.y + lh, TH.ink, fs);
-    T(bar + '   拍 4/4   ' + tempo, h.x, h.y + lh * 2, TH.ink, fs);
+    T(time + sp + '種類: SC-55', h.x, h.y + lh, TH.ink, fs);
+    T(bar + sp + '拍 4/4' + sp + tempo, h.x, h.y + lh * 2, TH.ink, fs);
   } else {
-    T(time + '    16トラック (形式1)    種類: ' + S.kind, h.x, h.y + lh, TH.ink, fs);
-    T(bar + '    拍 4/4    ' + tempo + '    48 TpQ', h.x, h.y + lh * 2, TH.ink, fs);
+    T(time + sp + '16トラック (形式1)' + sp + '種類: SC-55', h.x, h.y + lh, TH.ink, fs);
+    T(bar + sp + '拍 4/4' + sp + tempo + sp + '48 TpQ', h.x, h.y + lh * 2, TH.ink, fs);
   }
 }
 
@@ -531,7 +534,7 @@ function drawTracks(now) {
     if (t.on) T(name, x, y, TH.ink, fs); else T(name, x, y, TH.accent, fs, 'left', FJ, recent ? 0.95 : 0.5);
     if (t.on || recent) T('<', tr.mx, y, TH.ink, fs, 'left', FJ, t.on ? 1 : 0.7);
     else if (L.portrait) T('-', tr.mx, y, TH.accent, fs, 'left', FJ, 0.45);
-    if (t.na > 0.03) T(noteName(t.midi), tr.nx + (t.midi - tr.n0) * tr.nk, y, t === newest ? TH.hi : TH.accent, fs, 'left', FJ, clamp(t.na, 0, 1));
+    if (t.na > 0.03) T(noteName(t.midi), Math.max(tr.nmin, tr.nx + (t.midi - tr.n0) * tr.nk), y, t === newest ? TH.hi : TH.accent, fs, 'left', FJ, clamp(t.na, 0, 1));
   });
 }
 
@@ -540,6 +543,11 @@ function drawInfo() {
 }
 
 const TICKS = [[50, '50'], [100, '100'], [200, '200'], [500, '500'], [1000, '1.0k'], [2000, '2.0k'], [5000, '5.0k'], [10000, '10k']];
+const GHOSTS = [[3, 'ghost', 0.3], [2, 'ghost', 0.5], [1, 'accent', 0.85]];   // [snapshot index, theme colour, alpha]
+function curveAt(f) {                 // live curve value at any frequency, so markers sit exactly on the line
+  const k = clamp(Math.log(f / F0) / Math.log(STEP), 0, K - 1), i = Math.min(K - 2, Math.floor(k)), fr = k - i;
+  return vs[i] * (1 - fr) + vs[i + 1] * fr;
+}
 function tracePath(arr) {
   const p = L.plot;
   g.beginPath();
@@ -556,11 +564,9 @@ function drawPlot() {
   tracePath(vs); g.lineTo(p.x1, p.base); g.lineTo(p.x0, p.base); g.closePath(); g.fillStyle = TH.fill; g.fill();
   // ghost trails (older frames)
   g.lineJoin = 'round'; g.lineCap = 'round';
-  const ghosts = L.portrait ? [[1, TH.ghost, 0.5], [3, TH.accent, 0.7], [4, TH.ghost, 0.3], [6, TH.accent, 0.85]]
-                            : [[1, TH.ghost, 0.5], [3, TH.ghost, 0.3], [5, TH.accent, 0.85]];
-  for (const [i, col, a] of ghosts) {
+  for (const [i, col, a] of GHOSTS) {   // oldest first; the newest drawn snapshot is the accent one
     if (!hist[i]) continue;
-    tracePath(hist[i]); g.strokeStyle = col; g.globalAlpha = a; g.lineWidth = L.lw * 0.45; g.stroke();
+    tracePath(hist[i]); g.strokeStyle = TH[col]; g.globalAlpha = a; g.lineWidth = L.lw * 0.45; g.stroke();
   }
   g.globalAlpha = 1;
   tracePath(vs); g.strokeStyle = TH.ink; g.lineWidth = L.lw; g.stroke();
@@ -571,13 +577,13 @@ function drawLabels() {
   const p = L.plot, lb = L.lab;
   for (const s of slots) {
     if (s.a < 0.02) continue;
-    const x = xOfF(s.f), y = p.base - s.v * p.h;
+    const x = xOfF(s.f), y = p.base - curveAt(s.f) * p.h, m = lb.mark;
     const bx = clamp(x - lb.w / 2, p.x0 - lb.w * 0.3, p.x1 - lb.w * 0.7), by = y - lb.stem - lb.h;
     const col = s.strong ? TH.accent : TH.dim;
     g.globalAlpha = s.a;
     g.strokeStyle = col; g.lineWidth = L.portrait ? 2 : 1.3;
     g.beginPath(); g.moveTo(x, by + lb.h); g.lineTo(x, y); g.stroke();
-    g.fillStyle = col; g.beginPath(); g.arc(x, y, L.portrait ? 4.5 : 3, 0, 6.3); g.fill();
+    g.fillStyle = col; g.fillRect(x - m, y - m, m * 2, m * 2);
     g.fillStyle = TH.box; g.fillRect(bx, by, lb.w, lb.h); g.strokeRect(bx, by, lb.w, lb.h);
     T(s.name, bx + lb.w / 2, by + lb.h * 0.42, s.strong ? TH.ink : TH.dim, lb.nf, 'center', FJ, s.a);
     T(s.hz, bx + lb.w / 2, by + lb.h * 0.82, s.strong ? TH.axis : TH.dim, lb.ff, 'center', FM, s.a);
@@ -606,7 +612,7 @@ function drawTransport() {
     T('音', m.x + m.th / 2, m.y + m.th / 2 + 2, TH.dim, 38, 'center');
   }
   T((S.title || 'UNTITLED').toUpperCase(), m.x + m.th + 24, m.y + 20, TH.ink, 31, 'left', FM + ',' + FJ, 1, true);
-  const sub = [S.credit, 'テンポ ' + (S.bpm ? Math.round(S.bpm) : '---'), S.key || null].filter(Boolean).join(' · ');
+  const sub = [S.credit, 'テンポ ' + (S.bpm ? Math.round(S.bpm) : '---'), S.key, S.artist].filter(Boolean).join(' · ');
   T(sub, m.x + m.th + 24, m.y + 57, TH.dim, 21);
   T(fmtClock(S.time) + ' / ' + fmtClock(S.dur), m.xr, m.y + 20, TH.axis, 21, 'right', FM);
   const bi = beatInfo(), sq = 17, gap = 9;
@@ -625,8 +631,8 @@ function stopSource() {
   if (S.node) { try { S.node.disconnect(); } catch (e) {} S.node = null; }
   if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
 }
-function started(src, kind) {
-  S.src = src; S.kind = kind; S.t0 = performance.now() / 1000; resetAnalysis();
+function started(src) {
+  S.src = src; S.t0 = performance.now() / 1000; resetAnalysis();
   $('start').hidden = true; wake();
   document.querySelectorAll('#bar [data-act]').forEach(b => b.classList.toggle('on', b.dataset.act === (src === 'file' ? 'open' : src)));
 }
@@ -634,7 +640,7 @@ async function loadFile(f) {
   await ensureAudio(); stopSource();
   if (S.url) URL.revokeObjectURL(S.url);
   S.url = URL.createObjectURL(f); audio.src = S.url; setMonitor(true);
-  started('file', ((f.name.match(/\.([^.]+)$/) || [])[1] || 'AUDIO').toUpperCase().slice(0, 5));
+  started('file');
   setTitle(f.name.replace(/\.[^.]+$/, ''));
   audio.play().catch(() => toast('Press play to start'));
   const token = ++S.loadToken;
@@ -653,14 +659,19 @@ async function startStream(kind) {
     stopSource();
     S.stream = st; S.node = ac.createMediaStreamSource(st); S.node.connect(tap); setMonitor(false);
     st.getAudioTracks()[0].addEventListener('ended', () => { if (S.stream === st) { stopSource(); S.src = null; $('start').hidden = false; } });
-    started(kind, kind === 'mic' ? 'MIC' : 'LOOP');
+    started(kind);
     setTitle(kind === 'mic' ? 'LINE-IN' : 'LOOPBACK');
   } catch (e) { if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') toast('Could not start capture: ' + e.message); else toast('Capture was cancelled or blocked.'); }
 }
 function handleFiles(files) {
   let audioDone = false;
   for (const f of files) {
-    if (f.type.startsWith('image/')) { const im = new Image(); im.onload = () => { S.cover = im; }; im.src = URL.createObjectURL(f); }
+    if (f.type.startsWith('image/')) {
+      const im = new Image(), url = URL.createObjectURL(f);
+      im.onload = () => { S.cover = im; URL.revokeObjectURL(url); };
+      im.onerror = () => { URL.revokeObjectURL(url); toast('Could not read that image.'); };
+      im.src = url;
+    }
     else if (!audioDone) { audioDone = true; loadFile(f); }
   }
 }
@@ -675,7 +686,7 @@ async function startDemo() {
   demo.bus = ac.createGain(); demo.bus.gain.value = 0.55; demo.bus.connect(tap);
   demo.t0 = ac.currentTime + 0.08; demo.step = 0; demo.on = true; demo.rnd = mulberry32(3);
   demo.timer = setInterval(demoSchedule, 40);
-  started('demo', 'SYNTH'); setTitle('DEMO');
+  started('demo'); setTitle('DEMO');
   S.bpmAuto = demo.bpm; S.phaseAuto = 0; applyBpm();
 }
 function stopDemo() { if (!demo.on) return; demo.on = false; clearInterval(demo.timer); const b = demo.bus; b.gain.setTargetAtTime(0, ac.currentTime, 0.03); setTimeout(() => b.disconnect(), 400); }
@@ -712,12 +723,16 @@ function toggleRec() {
   const tr = [...cv.captureStream(60).getVideoTracks()];
   if (recDest) tr.push(...recDest.stream.getAudioTracks());
   const mime = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
-  rec = new MediaRecorder(new MediaStream(tr), { mimeType: mime, videoBitsPerSecond: 12e6 }); chunks = [];
+  const opts = { videoBitsPerSecond: 12e6 }; if (mime) opts.mimeType = mime;   // no match: let the browser pick its default
+  try { rec = new MediaRecorder(new MediaStream(tr), opts); } catch (e) { rec = null; toast('Could not start recording: ' + e.message); return; }
+  chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   rec.onstop = () => {
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
-    a.download = (S.title || 'visualizer') + (mime.includes('mp4') ? '.mp4' : '.webm'); a.click();
-    rec = null; $('rec').classList.remove('on'); $('rec').textContent = '● Rec';
+    const type = rec.mimeType || mime || 'video/webm', url = URL.createObjectURL(new Blob(chunks, { type }));
+    const a = document.createElement('a'); a.href = url;
+    a.download = (S.title || 'visualizer') + (type.includes('mp4') ? '.mp4' : '.webm'); a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    chunks = []; rec = null; $('rec').classList.remove('on'); $('rec').textContent = '● Rec';
   };
   rec.start(1000); $('rec').classList.add('on'); $('rec').textContent = '■ Stop';
 }
@@ -725,8 +740,10 @@ function toggleRec() {
 /* ---------- UI ---------- */
 let hideT = 0;
 function wake() {
-  $('bar').classList.remove('hide'); clearTimeout(hideT);
-  hideT = setTimeout(() => { if (S.src && !$('bar').matches(':hover') && !$('bar').contains(document.activeElement)) $('bar').classList.add('hide'); }, 2600);
+  $('bar').classList.remove('hide'); document.body.classList.remove('idle'); clearTimeout(hideT);
+  hideT = setTimeout(() => {
+    if (S.src && !$('bar').matches(':hover') && !$('bar').contains(document.activeElement)) { $('bar').classList.add('hide'); document.body.classList.add('idle'); }
+  }, 2600);
 }
 function act(a) {
   if (a === 'open') $('file').click();
@@ -742,11 +759,12 @@ document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click',
 $('file').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
 $('play').addEventListener('click', togglePlay);
 let seeking = false;
-$('seek').addEventListener('input', e => { seeking = true; if (S.src === 'file' && isFinite(audio.duration)) audio.currentTime = e.target.value / 1000 * audio.duration; });
+$('seek').addEventListener('input', e => { seeking = true; ui.seek = -1; if (S.src === 'file' && isFinite(audio.duration)) audio.currentTime = e.target.value / 1000 * audio.duration; });
 $('seek').addEventListener('change', () => { seeking = false; });
 $('vol').addEventListener('input', e => { S.vol = e.target.value / 100; if (monitor) monitor.gain.value = S.vol; });
 $('title').addEventListener('input', e => { S.titleLocked = !!e.target.value; S.title = e.target.value; loadGlyphs(S.title); });
 $('credit').addEventListener('input', e => { S.credit = e.target.value; loadGlyphs(S.credit); });
+$('artist').addEventListener('input', e => { S.artist = e.target.value; loadGlyphs(S.artist); });
 $('bpm').addEventListener('input', e => { const v = parseFloat(e.target.value); S.bpmManual = v >= 40 && v <= 240 ? v : 0; applyBpm(); });
 $('size').addEventListener('change', e => { S.sizeMode = e.target.value; resize(); });
 $('theme').addEventListener('change', e => { S.themeMode = e.target.value; resize(); });
@@ -773,16 +791,25 @@ cv.addEventListener('click', e => {              // click the waveform strip (po
 
 /* ---------- main loop ---------- */
 let lastT = performance.now();
+const ui = { play: '', clock: '', seek: -1 };   // last values written to the control bar, so the DOM is only touched on change
+const elPlay = $('play'), elClock = $('clock'), elSeek = $('seek');
 function frame(nowMs) {
   const dt = clamp((nowMs - lastT) / 1000, 0.001, 0.1), now = nowMs / 1000; lastT = nowMs;
   update(dt, now); draw(now);
-  $('play').textContent = S.playing ? '❚❚' : '▶';
-  $('clock').textContent = fmtClock(S.time) + ' / ' + fmtClock(S.dur);
-  if (!seeking && S.src === 'file' && isFinite(S.dur) && S.dur > 0) $('seek').value = S.time / S.dur * 1000;
+  const pl = S.playing ? '❚❚' : '▶'; if (pl !== ui.play) elPlay.textContent = ui.play = pl;
+  const ck = fmtClock(S.time) + ' / ' + fmtClock(S.dur); if (ck !== ui.clock) elClock.textContent = ui.clock = ck;
+  if (!seeking && S.src === 'file' && isFinite(S.dur) && S.dur > 0) {
+    const sv = Math.round(S.time / S.dur * 1000); if (sv !== ui.seek) elSeek.value = ui.seek = sv;
+  }
   requestAnimationFrame(frame);
 }
 resize(); wake();
 loadGlyphs(STATIC_TEXT);
+if (document.fonts) {
+  document.fonts.load('12px "JetBrains Mono"', '0123456789.:/k Hz').catch(() => {});
+  document.fonts.load('bold 12px "JetBrains Mono"', 'UNTITLED').catch(() => {});
+  document.fonts.load('400 48px "M PLUS Rounded 1c"', 'おんがく').then(renderBg).catch(() => {});   // redraw the cached background once its font arrives
+}
 requestAnimationFrame(frame);
 window.viz = { S, tracks, slots, demo, vs, startDemo, stopSource };
 </script>
