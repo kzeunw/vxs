@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>可視化 · Audio Visualizer</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=JetBrains+Mono:wght@400;700&family=M+PLUS+Rounded+1c&display=swap" rel="stylesheet">
 <style>
+  /* Fonts are local (fonts/ next to this file) so the page looks the same offline. All three are SIL OFL, from Google Fonts. */
+  @font-face { font-family:"DotGothic16";       font-weight:400; font-display:swap; src:url("fonts/dotgothic16/DotGothic16-Regular.ttf") format("truetype"); }
+  @font-face { font-family:"JetBrains Mono";    font-weight:400; font-display:swap; src:url("fonts/jetbrains-mono/JetBrainsMono-Regular.ttf") format("truetype"); }
+  @font-face { font-family:"JetBrains Mono";    font-weight:700; font-display:swap; src:url("fonts/jetbrains-mono/JetBrainsMono-Bold.ttf") format("truetype"); }
+  @font-face { font-family:"M PLUS Rounded 1c"; font-weight:400; font-display:swap; src:url("fonts/mplus-rounded-1c/MPLUSRounded1c-Regular.ttf") format("truetype"); }
   :root { --ink:#dcdcdc; --dim:#777; --line:#333; --accent:#c9577a; }
   * { box-sizing:border-box; }
   html,body { margin:0; height:100%; background:#000; overflow:hidden; }
@@ -88,6 +90,7 @@
     <option value="auto">Theme: auto</option>
     <option value="noir">Noir</option>
     <option value="maroon">Maroon</option>
+    <option value="purple">Purple</option>
   </select>
   <button id="rec" title="Record the canvas + audio to a video file (R)">● Rec</button>
   <button id="full" title="Fullscreen (F)">Fullscreen</button>
@@ -143,6 +146,9 @@ const THEMES = {
             fill:'rgba(255,255,255,.08)',   axis:'#5a5a5a', ghost:'#9a9a9a', box:'rgba(16,16,16,.84)', hi:'#7f9bd8', off:'#333' },
   maroon: { bg:'#110406', ink:'#f4f1f1', dim:'#7b6f72', accent:'#c9577a', glyph:null,
             fill:'rgba(255,236,241,.105)', axis:'#8c8286', ghost:'#9a9093', box:'rgba(24,7,10,.88)',  hi:'#7f9bd8', off:'#3a3033' },
+  // built on #3A025B: the background is that purple, the rest are tints and shades of it plus an orchid accent
+  purple: { bg:'#3a025b', ink:'#f6f1fa', dim:'#9f88b5', accent:'#e268b8', glyph:'rgba(200,150,255,.04)',
+            fill:'rgba(216,176,255,.13)',  axis:'#ad99be', ghost:'#b9a9c8', box:'rgba(33,1,53,.88)',  hi:'#7fc6f0', off:'#5c2c7e' },
 };
 
 /* ---------- state ---------- */
